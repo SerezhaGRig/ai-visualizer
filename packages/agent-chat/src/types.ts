@@ -151,4 +151,10 @@ export interface AgentChatProps {
   ) => React.ReactNode;
   /** Automatically observe document mutations and sync with AI */
   enableDomObserver?: boolean;
+  /** Request the host app to hide or show the chat widget (e.g. during actions) */
+  onVisibilityRequest?: (visible: boolean) => void;
+  /** Request the host app to restart the conversation / generate new ID */
+  onRestart?: () => void;
+  /** Request the host app to close the chat widget */
+  onClose?: () => void;
 }

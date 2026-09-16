@@ -227,7 +227,214 @@ export function AgentChat({
   onBrowserActionsReceived,
   renderCustomComponent,
   enableDomObserver,
+  onVisibilityRequest,
+  onRestart,
+  onClose,
 }: AgentChatProps) {
+  const handleBrowserActions = useCallback(async (actions: BrowserAction[], message: ChatMessage, sendResult: (results: any) => void) => {
+    if (onBrowserActionsReceived) {
+      return onBrowserActionsReceived(actions, message, sendResult);
+    }
+    
+    console.log("[AgentChat] Executing browser actions:", actions);
+    const isOnlyObservation = actions.every(a => a.action === "explore_dom" || a.action === "take_screenshot");
+    
+    if (!isOnlyObservation && onVisibilityRequest) {
+      onVisibilityRequest(false);
+    }
+    
+    const results = [];
+
+    for (const action of actions) {
+      try {
+        if (action.action === "explore_dom") {
+          const rootElement = action.selector ? document.querySelector(action.selector) : document;
+          if (!rootElement) {
+            results.push({ action: "explore_dom", status: "error", message: `Selector ${action.selector} not found.` });
+            continue;
+          }
+          
+          const interactiveEls = Array.from(rootElement.querySelectorAll('button, a, input, h1, h2, h3'))
+            .map((el, index) => {
+              const aiId = `ai-${index}`;
+              el.setAttribute('data-ai-id', aiId);
+
+              const value = (el as HTMLInputElement).value;
+              const text = el.textContent?.trim() || value || el.getAttribute('placeholder') || el.getAttribute('aria-label') || el.getAttribute('name') || '';
+              
+              return {
+                tag: el.tagName.toLowerCase(),
+                text: text.substring(0, 100),
+                selector: `[data-ai-id="${aiId}"]`
+              };
+            })
+            .filter(el => el.text)
+            .slice(0, 50);
+      
+          results.push({ action: "explore_dom", result: interactiveEls });
+          continue;
+        }
+        else if (action.action === "take_screenshot") {
+          results.push({ action: "take_screenshot", result: "Screenshot captured natively." });
+          continue;
+        }
+        else if (action.action === "navigate" && action.url) {
+          window.open(action.url, "_blank");
+          results.push({ action: "navigate", status: "success" });
+        } 
+        else if (action.action === "scroll") {
+          const direction = action.direction === "up" ? -1 : 1;
+          const amount = action.amount || window.innerHeight / 2;
+          window.scrollBy({ top: direction * amount, behavior: "smooth" });
+          results.push({ action: "scroll", status: "success" });
+        } 
+        else if (action.action === "wait") {
+          const delay = action.timeout_ms || 1000;
+          await new Promise(resolve => setTimeout(resolve, delay));
+          results.push({ action: "wait", status: "success" });
+        }
+        else if (action.selector) {
+          const el = document.querySelector(action.selector) as HTMLElement | HTMLInputElement;
+          if (!el) {
+             results.push({ action: action.action, status: "error", message: `Element not found: ${action.selector}` });
+            continue;
+          }
+
+          el.scrollIntoView({ behavior: "smooth", block: "center" });
+          await new Promise(r => setTimeout(r, 400));
+
+          let cursor = document.getElementById('ai-fake-cursor');
+          if (!cursor) {
+            cursor = document.createElement('div');
+            cursor.id = 'ai-fake-cursor';
+            cursor.style.position = 'fixed';
+            cursor.style.zIndex = '999999';
+            cursor.style.pointerEvents = 'none';
+            cursor.style.transition = 'transform 0.6s cubic-bezier(0.25, 1, 0.5, 1), opacity 0.3s ease-in-out';
+            
+            const startX = window.innerWidth - 60;
+            const startY = window.innerHeight - 60;
+            cursor.style.transform = `translate(${startX}px, ${startY}px)`;
+            cursor.style.opacity = '0';
+            cursor.style.top = '0px';
+            cursor.style.left = '0px';
+            
+            cursor.innerHTML = `
+              <div style="position: relative; width: 32px; height: 32px;">
+                <div style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: #3b82f6; opacity: 0.3; border-radius: 50%; filter: blur(8px); animation: ai-cursor-pulse 2s infinite;"></div>
+                <svg width="28" height="28" viewBox="0 0 24 24" fill="#3b82f6" stroke="white" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" style="position: relative; z-index: 2; filter: drop-shadow(0 4px 6px rgba(0,0,0,0.2));">
+                  <path d="M3 3l7.07 16.97 2.51-7.39 7.39-2.51L3 3z" />
+                </svg>
+              </div>
+            `;
+            if (!document.getElementById('ai-cursor-style')) {
+               const style = document.createElement('style');
+               style.id = 'ai-cursor-style';
+               style.innerHTML = `@keyframes ai-cursor-pulse { 0% { transform: scale(1); opacity: 0.3; } 50% { transform: scale(1.5); opacity: 0.6; } 100% { transform: scale(1); opacity: 0.3; } }`;
+               document.head.appendChild(style);
+            }
+            
+            document.body.appendChild(cursor);
+            cursor.getBoundingClientRect();
+          }
+
+          cursor.style.opacity = '1';
+          const rect = el.getBoundingClientRect();
+          const targetX = rect.left + (rect.width / 2) - 4; 
+          const targetY = rect.top + (rect.height / 2) - 4;
+
+          cursor.style.transform = `translate(${targetX}px, ${targetY}px)`;
+          
+          const originalOutline = el.style.outline;
+          const originalTransition = el.style.transition;
+          const originalBoxShadow = el.style.boxShadow;
+          
+          el.style.transition = "outline 0.2s ease-in-out, box-shadow 0.2s ease-in-out";
+          el.style.outline = "4px solid #3b82f6";
+          el.style.boxShadow = "0 0 15px rgba(59, 130, 246, 0.5)";
+          
+          await new Promise(r => setTimeout(r, 600));
+
+          if (action.action === "click" || action.action === "check" || action.action === "uncheck") {
+            cursor.style.transform = `translate(${targetX}px, ${targetY}px) scale(0.8)`;
+            await new Promise(r => setTimeout(r, 150));
+            cursor.style.transform = `translate(${targetX}px, ${targetY}px) scale(1)`;
+            await new Promise(r => setTimeout(r, 150));
+          }
+          
+          el.style.outline = originalOutline;
+          el.style.transition = originalTransition;
+          el.style.boxShadow = originalBoxShadow;
+
+          if (action.action === "click") {
+            const currentEl = (document.querySelector(action.selector) as any) || el;
+            const reactPropsKey = Object.keys(currentEl).find(key => key.startsWith('__reactProps$'));
+            if (reactPropsKey && currentEl[reactPropsKey] && typeof currentEl[reactPropsKey].onClick === 'function') {
+              currentEl[reactPropsKey].onClick({
+                bubbles: true, cancelable: true, button: 0, defaultPrevented: false,
+                isDefaultPrevented: () => false, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false,
+                preventDefault: () => {}, stopPropagation: () => {}, target: currentEl, currentTarget: currentEl
+              });
+            } else {
+              currentEl.dispatchEvent(new MouseEvent('click', { view: window, bubbles: true, cancelable: true, buttons: 1 }));
+              currentEl.click();
+            }
+            results.push({ action: "click", status: "success" });
+          } 
+          else if (action.action === "fill" && action.text !== undefined) {
+            if ('value' in el) {
+              const nativeInputValueSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+              nativeInputValueSetter?.call(el, action.text);
+              el.dispatchEvent(new Event('input', { bubbles: true }));
+              el.dispatchEvent(new Event('change', { bubbles: true }));
+              results.push({ action: "fill", status: "success" });
+            }
+          } 
+          else if (action.action === "select" && action.value !== undefined) {
+            if ('value' in el) {
+              (el as HTMLSelectElement).value = action.value;
+              el.dispatchEvent(new Event('change', { bubbles: true }));
+              results.push({ action: "select", status: "success" });
+            }
+          } 
+          else if (action.action === "check") {
+            if ('checked' in el && el.type === "checkbox") {
+              (el as HTMLInputElement).checked = true;
+              el.dispatchEvent(new Event('change', { bubbles: true }));
+              results.push({ action: "check", status: "success" });
+            }
+          } 
+          else if (action.action === "uncheck") {
+            if ('checked' in el && el.type === "checkbox") {
+              (el as HTMLInputElement).checked = false;
+              el.dispatchEvent(new Event('change', { bubbles: true }));
+              results.push({ action: "uncheck", status: "success" });
+            }
+          } 
+          else if (action.action === "press_key" && action.key) {
+            el.dispatchEvent(new KeyboardEvent('keydown', { key: action.key, bubbles: true }));
+            el.dispatchEvent(new KeyboardEvent('keyup', { key: action.key, bubbles: true }));
+            results.push({ action: "press_key", status: "success" });
+          }
+        }
+      } catch (err: any) {
+        console.error(`Failed to execute action ${action.action}:`, err);
+        results.push({ action: action.action, status: "error", message: err.message });
+      }
+    }
+
+    if (isOnlyObservation) {
+      sendResult(results);
+    } else {
+      setTimeout(() => {
+        const cursor = document.getElementById('ai-fake-cursor');
+        if (cursor) cursor.style.opacity = '0';
+        
+        if (onVisibilityRequest) onVisibilityRequest(true);
+        sendResult(results);
+      }, 2000);
+    }
+  }, [onBrowserActionsReceived, onVisibilityRequest]);
   const {
     messages,
     agentStatus,
@@ -241,7 +448,7 @@ export function AgentChat({
     wsUrl,
     historyApiUrl,
     authToken,
-    onBrowserActionsReceived,
+    onBrowserActionsReceived: handleBrowserActions,
   });
 
   const [input, setInput] = useState('');
@@ -369,7 +576,33 @@ export function AgentChat({
             </p>
           </div>
         </div>
-        <ConnectionBadge connected={isConnected} />
+        <div className="ac-flex ac-items-center ac-gap-2">
+          {onRestart && (
+            <button 
+              onClick={onRestart}
+              className="ac-p-1.5 ac-text-white/50 hover:ac-text-white hover:ac-bg-white/10 ac-rounded-md ac-transition-colors"
+              title="Restart Conversation"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
+                <path d="M3 3v5h5"></path>
+              </svg>
+            </button>
+          )}
+          {onClose && (
+            <button 
+              onClick={onClose}
+              className="ac-p-1.5 ac-text-white/50 hover:ac-text-white hover:ac-bg-white/10 ac-rounded-md ac-transition-colors"
+              title="Close Chat"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <line x1="18" y1="6" x2="6" y2="18"></line>
+                <line x1="6" y1="6" x2="18" y2="18"></line>
+              </svg>
+            </button>
+          )}
+          <ConnectionBadge connected={isConnected} />
+        </div>
       </header>
 
       {/* ── Messages ───────────────────────────────────────────── */}
