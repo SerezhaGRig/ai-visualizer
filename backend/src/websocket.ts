@@ -297,21 +297,35 @@ async function handleActionResult(
 
     console.log(`[handleActionResult] Resuming graph via app.stream(null)...`);
     // Resume graph execution so the agent can analyze the tool result
-    const stream = await app.stream(null, { ...config, streamMode: "values" });
-
     let currentState;
-    for await (const state of stream) {
-      console.log(`[handleActionResult] Graph step completed.`);
-      currentState = state;
-    }
-
-    console.log(`[handleActionResult] Graph stream finished.`);
-    const newStateSnapshot = await app.getState(config);
-    const nextNodes = newStateSnapshot.next;
+    let nextNodes;
+    let maxRetries = 2;
+    let retries = 0;
     
-    console.log(`[handleActionResult] nextNodes:`, nextNodes);
-    console.log(`[handleActionResult] final_response:`, currentState?.final_response);
-    console.log(`[handleActionResult] pendingActions:`, currentState?.pending_browser_actions);
+    while (retries <= maxRetries) {
+      const input = retries === 0 ? null : { messages: [new HumanMessage("Please proceed with the next action or provide a response based on the observation.")] };
+      const stream = await app.stream(input, { ...config, streamMode: "values" });
+
+      for await (const state of stream) {
+        console.log(`[handleActionResult] Graph step completed.`);
+        currentState = state;
+      }
+
+      console.log(`[handleActionResult] Graph stream finished.`);
+      const newStateSnapshot = await app.getState(config);
+      nextNodes = newStateSnapshot.next;
+      
+      console.log(`[handleActionResult] nextNodes:`, nextNodes);
+      console.log(`[handleActionResult] final_response:`, currentState?.final_response);
+      console.log(`[handleActionResult] pendingActions:`, currentState?.pending_browser_actions);
+
+      if ((nextNodes && nextNodes.includes("human_approval")) || (currentState?.final_response && currentState.final_response.trim() !== "")) {
+        break; // We have a valid action or text response
+      }
+
+      console.log(`[handleActionResult] Empty response detected. Retrying (${retries + 1}/${maxRetries})...`);
+      retries++;
+    }
 
     if (nextNodes && nextNodes.includes("human_approval")) {
       // Agent decided to take ANOTHER action (e.g. click) after observing!
