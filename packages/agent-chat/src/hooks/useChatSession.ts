@@ -17,7 +17,11 @@ interface UseChatSessionOptions {
   wsUrl: string;
   historyApiUrl: string;
   authToken?: string;
-  onBrowserActionsReceived?: (actions: BrowserAction[], message: ChatMessage) => void;
+  onBrowserActionsReceived?: (
+    actions: BrowserAction[], 
+    message: ChatMessage,
+    sendResult: (results: any) => void
+  ) => void;
 }
 
 interface UseChatSessionReturn {
@@ -27,6 +31,7 @@ interface UseChatSessionReturn {
   isLoadingHistory: boolean;
   sendMessage: (text: string) => void;
   submitInteraction: (messageId: string, componentId: string, actionId: string) => void;
+  sendActionResult: (messageId: string, results: any) => void;
 }
 
 /* ------------------------------------------------------------------ */
@@ -79,9 +84,18 @@ export function useChatSession(options: UseChatSessionOptions): UseChatSessionRe
   // ── Apply browser-actions callback ───────────────────────────────
   const maybeTriggerBrowserActions = useCallback((msg: ChatMessage) => {
     if (msg.browser_actions && msg.browser_actions.length > 0 && onBrowserActionsRef.current) {
-      onBrowserActionsRef.current(msg.browser_actions, msg);
+      onBrowserActionsRef.current(msg.browser_actions, msg, (results) => {
+        wsSend({
+          type: 'action.result',
+          payload: {
+            conversation_id: conversationIdRef.current,
+            message_id: msg.id,
+            results,
+          },
+        });
+      });
     }
-  }, []);
+  }, [wsSend]);
 
   // ── Message handlers ─────────────────────────────────────────────
   const handleServerEvent = useCallback((event: ServerEvent) => {
@@ -319,6 +333,17 @@ export function useChatSession(options: UseChatSessionOptions): UseChatSessionRe
     [wsSend]
   );
 
+  const sendActionResult = useCallback((messageId: string, results: any) => {
+    wsSend({
+      type: 'action.result',
+      payload: {
+        conversation_id: conversationIdRef.current,
+        message_id: messageId,
+        results,
+      },
+    });
+  }, [wsSend]);
+
   return {
     messages,
     agentStatus,
@@ -326,5 +351,6 @@ export function useChatSession(options: UseChatSessionOptions): UseChatSessionRe
     isLoadingHistory,
     sendMessage,
     submitInteraction,
+    sendActionResult,
   };
 }

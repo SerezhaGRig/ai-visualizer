@@ -91,7 +91,7 @@ const builder = new StateGraph(GraphState)
     human_approval: "human_approval",
     __end__: "__end__"
   })
-  .addEdge("human_approval", "__end__");
+  .addEdge("human_approval", "agent");
 
 // Checkpointer for memory
 export const checkpointer = new MemorySaver();

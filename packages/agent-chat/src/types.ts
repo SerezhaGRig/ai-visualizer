@@ -13,7 +13,9 @@ export type ActionType =
   | "uncheck"
   | "press_key"
   | "scroll"
-  | "wait";
+  | "wait"
+  | "explore_dom"
+  | "take_screenshot";
 
 export interface BrowserAction {
   action: ActionType;
@@ -95,6 +97,14 @@ export type ClientEvent =
         component_id: string;
         action_id: string;
       };
+    }
+  | {
+      type: "action.result";
+      payload: {
+        conversation_id: string;
+        message_id: string;
+        results: any;
+      };
     };
 
 // ── Agent Status ─────────────────────────────────────────────────────
@@ -122,7 +132,11 @@ export interface AgentChatProps {
   /** Additional CSS class on the root container */
   className?: string;
   /** Fired when a message with browser_actions arrives or is approved */
-  onBrowserActionsReceived?: (actions: BrowserAction[], message: ChatMessage) => void;
+  onBrowserActionsReceived?: (
+    actions: BrowserAction[], 
+    message: ChatMessage,
+    sendResult: (results: any) => void
+  ) => void;
   /** Override rendering of interactive components */
   renderCustomComponent?: (
     component: InteractiveComponent,

@@ -7,7 +7,9 @@ export type ActionType =
   | "uncheck"
   | "press_key"
   | "scroll"
-  | "wait";
+  | "wait"
+  | "explore_dom"
+  | "take_screenshot";
 
 export interface BrowserAction {
   action: ActionType;
@@ -69,4 +71,5 @@ export type ServerEvent =
 export type ClientEvent =
   | { type: "conversation.join"; payload: { conversation_id: string } }
   | { type: "chat.send"; payload: { conversation_id: string; text: string } }
-  | { type: "interaction.submit"; payload: { conversation_id: string; message_id: string; component_id: string; action_id: string } };
+  | { type: "interaction.submit"; payload: { conversation_id: string; message_id: string; component_id: string; action_id: string } }
+  | { type: "action.result"; payload: { conversation_id: string; message_id: string; results: any } };
