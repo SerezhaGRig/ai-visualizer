@@ -236,6 +236,17 @@ export function AgentChat({
       return onBrowserActionsReceived(actions, message, sendResult);
     }
     
+    const isExtensionInstalled = typeof (window as any).__MCP_EXTENSION_INSTALLED__ !== 'undefined';
+    if (!isExtensionInstalled) {
+      const errorResults = actions.map(a => ({
+        action: a.action,
+        status: "error",
+        message: "MCP Chrome Extension is not installed. Browser actions are disabled."
+      }));
+      sendResult(errorResults);
+      return;
+    }
+
     console.log("[AgentChat] Executing browser actions:", actions);
     const isOnlyObservation = actions.every(a => a.action === "explore_dom" || a.action === "take_screenshot");
     
@@ -452,8 +463,21 @@ export function AgentChat({
   });
 
   const [input, setInput] = useState('');
+  const [hasMcpExtension, setHasMcpExtension] = useState(true);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+
+  // ── MCP Extension Check ────────────────────────────────────────
+  useEffect(() => {
+    if (enableDomObserver) {
+      // Check if MCP extension is installed via global flag
+      if (typeof (window as any).__MCP_EXTENSION_INSTALLED__ === 'undefined') {
+        setHasMcpExtension(false);
+      } else {
+        setHasMcpExtension(true);
+      }
+    }
+  }, [enableDomObserver]);
 
   // ── Auto-scroll ────────────────────────────────────────────────
   useEffect(() => {
@@ -604,6 +628,19 @@ export function AgentChat({
           <ConnectionBadge connected={isConnected} />
         </div>
       </header>
+
+      {enableDomObserver && !hasMcpExtension && (
+        <div className="ac-bg-blue-900/40 ac-border-b ac-border-blue-500/20 ac-px-4 ac-py-2 ac-flex ac-items-center ac-gap-2">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#60a5fa" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <circle cx="12" cy="12" r="10"></circle>
+            <line x1="12" y1="8" x2="12" y2="12"></line>
+            <line x1="12" y1="16" x2="12.01" y2="16"></line>
+          </svg>
+          <span className="ac-text-xs ac-text-blue-200">
+            Install the MCP Chrome Extension for full browser automation. Just chatting is currently enabled.
+          </span>
+        </div>
+      )}
 
       {/* ── Messages ───────────────────────────────────────────── */}
       <div className="ac-flex-1 ac-overflow-y-auto ac-px-4 ac-py-4 ac-space-y-4 ac-scroll-smooth" id="agent-chat-messages">
