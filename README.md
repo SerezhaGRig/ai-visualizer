@@ -21,9 +21,13 @@ The architecture is **Frontend-Proxied**:
 
 ## 🚀 Step 1: Install an MCP Chrome Extension
 
-Because the agent interacts natively with your browser, you need to install a Chrome extension that acts as an MCP Server. We recommend an open-source extension like **mcp-chrome** or **Nanobrowser**.
+Because the agent interacts natively with your browser, you need to install a Chrome extension that acts as an MCP Server. You can either install one directly from the Chrome Web Store or load an open-source one manually.
 
-1. Download or clone your preferred MCP Chrome extension (e.g., [hangwin/mcp-chrome](https://github.com/hangwin/mcp-chrome)).
+**Option A: Install from Chrome Web Store (Recommended)**
+Install the [Browser MCP Extension](https://chromewebstore.google.com/detail/browser-mcp-automate-your/bjfgambnhccakkhmkepdoekmckoijdlc) directly. No Developer Mode required!
+
+**Option B: Load an Open-Source Extension**
+1. Download or clone an open-source extension (e.g., [hangwin/mcp-chrome](https://github.com/hangwin/mcp-chrome)).
 2. Open Chrome and navigate to `chrome://extensions/`
 3. Enable **Developer mode** (toggle in the top right).
 4. Click **Load unpacked** and select the extension's build folder.
