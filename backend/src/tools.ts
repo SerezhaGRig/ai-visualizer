@@ -31,17 +31,4 @@ export const stageBrowserActionsTool = tool(
   }
 );
 
-export const directChatReplyTool = tool(
-  async ({ message }) => {
-    return `Message sent: ${message}`;
-  },
-  {
-    name: "direct_chat_reply",
-    description: "Use this tool to send a standard conversational reply back to the user when no browser actions are needed.",
-    schema: z.object({
-      message: z.string().describe("The text message to send to the user."),
-    }),
-  }
-);
-
-export const tools = [stageBrowserActionsTool, directChatReplyTool];
+export const tools = [stageBrowserActionsTool];

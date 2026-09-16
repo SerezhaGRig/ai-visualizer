@@ -105,6 +105,13 @@ export type ClientEvent =
         message_id: string;
         results: any;
       };
+    }
+  | {
+      type: "page.observed";
+      payload: {
+        conversation_id: string;
+        elements: any[];
+      };
     };
 
 // ── Agent Status ─────────────────────────────────────────────────────
@@ -142,4 +149,6 @@ export interface AgentChatProps {
     component: InteractiveComponent,
     helpers: { submit: (actionId: string) => void }
   ) => React.ReactNode;
+  /** Automatically observe document mutations and sync with AI */
+  enableDomObserver?: boolean;
 }

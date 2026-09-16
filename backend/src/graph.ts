@@ -1,4 +1,4 @@
-import { AIMessage, BaseMessage } from "@langchain/core/messages";
+import { AIMessage, BaseMessage, SystemMessage } from "@langchain/core/messages";
 import { StateGraph, MemorySaver, StateGraphArgs, Annotation, messagesStateReducer } from "@langchain/langgraph";
 import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
 import { tools } from "./tools.js";
@@ -21,6 +21,10 @@ export const GraphState = Annotation.Root({
   final_response: Annotation<string | null>({
     reducer: (state, update) => update,
     default: () => null,
+  }),
+  latest_dom_state: Annotation<string | null>({
+    reducer: (state, update) => update,
+    default: () => null,
   })
 });
 
@@ -33,9 +37,38 @@ const llm = new ChatGoogleGenerativeAI({
 
 const llmWithTools = llm.bindTools(tools);
 
-// Node 1: Agent
+const SYSTEM_PROMPT = `You are a helpful autonomous browser automation assistant. 
+Your goal is to help the user navigate the current web page.
+CRITICAL RULES:
+1. ALWAYS use the 'stage_browser_actions' tool if you need to interact with the page.
+2. If you do not know the exact CSS selector or layout of the page, first use the 'explore_dom' action to look at the page. You can provide a 'selector' parameter to narrow the search area.
+3. WHEN YOU RECEIVE the results of 'explore_dom', you MUST immediately output another 'stage_browser_actions' tool call (like 'click' or 'fill') based on what you found. Do NOT just output blank text.
+4. VERIFY YOUR ACTIONS: When you receive the result of a browser action (e.g., a click succeeded), you MUST look at the CURRENT DOM STATE to verify if the action actually achieved the user's goal. If the state did not change as expected, try another approach.
+5. TASK COMPLETION: If you have successfully verified that the user's goal is complete, you MUST reply directly to the user with a short message confirming exactly what you verified (e.g., "I've clicked the Office filter and verified that it is now active."). Do NOT output an empty string when finishing a task.`;
+
 async function callModel(state: typeof GraphState.State) {
-  const response = await llmWithTools.invoke(state.messages);
+  let prompt = SYSTEM_PROMPT;
+  if (state.latest_dom_state) {
+    prompt += `\n\nCURRENT DOM STATE (automatically updated):\n${state.latest_dom_state}`;
+  }
+
+  let messagesWithSystem = [
+    new SystemMessage(prompt),
+    ...state.messages
+  ];
+  
+  let response = await llmWithTools.invoke(messagesWithSystem);
+  
+  let retries = 0;
+  while (retries < 2 && (!response.tool_calls || response.tool_calls.length === 0) && (!response.content || (response.content as string).trim() === "")) {
+    console.log(`[callModel] Empty response received. Retrying... (${retries + 1}/2)`);
+    messagesWithSystem.push(new SystemMessage("Your previous response was completely empty. You must either output a text message to the user, or call the 'stage_browser_actions' tool. Do not output blank text."));
+    response = await llmWithTools.invoke(messagesWithSystem);
+    retries++;
+  }
+  
+  console.log(`[callModel] LLM Response Content:`, response.content);
+  console.log(`[callModel] LLM Response Tool Calls:`, response.tool_calls);
   
   // Check if it called any tools
   let pendingActions: BrowserAction[] = [];
@@ -47,14 +80,14 @@ async function callModel(state: typeof GraphState.State) {
       if (toolCall.name === "stage_browser_actions") {
         pendingActions = toolCall.args.actions;
         requiresApproval = true;
-      } else if (toolCall.name === "direct_chat_reply") {
-        finalResponse = toolCall.args.message;
       }
     }
   } else {
     // Standard response if no tools called
     finalResponse = response.content as string;
   }
+
+  console.log(`[callModel] finalResponse mapped to:`, finalResponse);
 
   return {
     messages: [response],

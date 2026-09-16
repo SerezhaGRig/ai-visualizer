@@ -226,6 +226,7 @@ export function AgentChat({
   className,
   onBrowserActionsReceived,
   renderCustomComponent,
+  enableDomObserver,
 }: AgentChatProps) {
   const {
     messages,
@@ -234,6 +235,7 @@ export function AgentChat({
     isLoadingHistory,
     sendMessage,
     submitInteraction,
+    sendPageObservation,
   } = useChatSession({
     conversationId,
     wsUrl,
@@ -250,6 +252,67 @@ export function AgentChat({
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, agentStatus.status]);
+
+  // ── DOM Observer ───────────────────────────────────────────────
+  useEffect(() => {
+    if (!enableDomObserver) return;
+
+    let timeoutId: ReturnType<typeof setTimeout>;
+
+    const observer = new MutationObserver((mutations) => {
+      // Ignore mutations within our own chat widget to avoid infinite loops
+      const isSelfMutation = mutations.every(m => {
+        let node = m.target as HTMLElement;
+        while (node && node !== document.body) {
+          if (node.id === 'agent-chat-root') return true;
+          node = node.parentElement as HTMLElement;
+        }
+        return false;
+      });
+
+      if (isSelfMutation) return;
+
+      clearTimeout(timeoutId);
+      timeoutId = setTimeout(() => {
+        // Extract interactive elements
+        const interactiveEls = Array.from(document.querySelectorAll('button, a, input, h1, h2, h3'))
+          .filter(el => {
+            // Ignore elements inside the chat widget
+            let node = el as HTMLElement;
+            while (node && node !== document.body) {
+              if (node.id === 'agent-chat-root') return false;
+              node = node.parentElement as HTMLElement;
+            }
+            return true;
+          })
+          .map(el => {
+            const text = el.textContent?.trim() || (el as HTMLInputElement).value || '';
+            return {
+              tag: el.tagName.toLowerCase(),
+              text: text.substring(0, 100),
+              id: el.id || undefined,
+            };
+          })
+          .filter(el => el.text || el.id)
+          .slice(0, 50);
+
+        sendPageObservation(interactiveEls);
+      }, 1000); // Debounce by 1s
+    });
+
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      characterData: true,
+      attributeFilter: ['class', 'style', 'value', 'checked']
+    });
+
+    return () => {
+      observer.disconnect();
+      clearTimeout(timeoutId);
+    };
+  }, [enableDomObserver, sendPageObservation]);
 
   // ── Submit handler ─────────────────────────────────────────────
   const handleSubmit = useCallback(

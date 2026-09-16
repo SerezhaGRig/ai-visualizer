@@ -72,4 +72,5 @@ export type ClientEvent =
   | { type: "conversation.join"; payload: { conversation_id: string } }
   | { type: "chat.send"; payload: { conversation_id: string; text: string } }
   | { type: "interaction.submit"; payload: { conversation_id: string; message_id: string; component_id: string; action_id: string } }
-  | { type: "action.result"; payload: { conversation_id: string; message_id: string; results: any } };
+  | { type: "action.result"; payload: { conversation_id: string; message_id: string; results: any } }
+  | { type: "page.observed"; payload: { conversation_id: string; elements: any[] } };

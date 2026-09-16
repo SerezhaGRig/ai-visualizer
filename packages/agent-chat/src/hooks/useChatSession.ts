@@ -32,6 +32,7 @@ interface UseChatSessionReturn {
   sendMessage: (text: string) => void;
   submitInteraction: (messageId: string, componentId: string, actionId: string) => void;
   sendActionResult: (messageId: string, results: any) => void;
+  sendPageObservation: (elements: any[]) => void;
 }
 
 /* ------------------------------------------------------------------ */
@@ -344,6 +345,16 @@ export function useChatSession(options: UseChatSessionOptions): UseChatSessionRe
     });
   }, [wsSend]);
 
+  const sendPageObservation = useCallback((elements: any[]) => {
+    wsSend({
+      type: 'page.observed',
+      payload: {
+        conversation_id: conversationIdRef.current,
+        elements,
+      },
+    });
+  }, [wsSend]);
+
   return {
     messages,
     agentStatus,
@@ -352,5 +363,6 @@ export function useChatSession(options: UseChatSessionOptions): UseChatSessionRe
     sendMessage,
     submitInteraction,
     sendActionResult,
+    sendPageObservation,
   };
 }

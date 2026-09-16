@@ -25,6 +25,8 @@ export function setupWebSocket(wss: WebSocketServer) {
           await handleInteractionSubmit(ws, event.payload);
         } else if (event.type === "action.result") {
           await handleActionResult(ws, event.payload);
+        } else if (event.type === "page.observed") {
+          await handlePageObserved(ws, event.payload);
         }
       } catch (err) {
         console.error("WS message handling error:", err);
@@ -87,7 +89,7 @@ async function handleChatSend(ws: WebSocket, payload: { conversation_id: string;
       const aiMsg: ChatMessage = {
         id: aiMsgId,
         role: "assistant",
-        content: "Observing the page...",
+        content: currentState.final_response || "Observing the page...",
         created_at: new Date().toISOString(),
         browser_actions: pendingActions
       };
@@ -109,11 +111,20 @@ async function handleChatSend(ws: WebSocket, payload: { conversation_id: string;
 
     } else {
       // Requires explicit human approval
+      const actionDetails = pendingActions.map((a: any) => {
+        if (a.action === "click") return `• Click on '${a.selector}'`;
+        if (a.action === "fill") return `• Type '${a.text}' into '${a.selector}'`;
+        if (a.action === "navigate") return `• Navigate to ${a.url}`;
+        if (a.action === "scroll") return `• Scroll ${a.direction}`;
+        if (a.action === "select") return `• Select '${a.value}' in '${a.selector}'`;
+        return `• ${a.action}`;
+      }).join('\n');
+
       const card: ConfirmationCardComponent = {
         type: "confirmation_card",
         id: "confirm-card-1",
         title: "Approve Browser Actions?",
-        description: `The agent wants to execute ${pendingActions.length} actions in your browser.`,
+        description: `The agent wants to execute the following actions:\n\n${actionDetails}`,
         status: "pending",
         actions: {
           confirm: { label: "Approve", action_id: "approve_actions" },
@@ -124,7 +135,7 @@ async function handleChatSend(ws: WebSocket, payload: { conversation_id: string;
       const aiMsg: ChatMessage = {
         id: aiMsgId,
         role: "assistant",
-        content: "I need your approval to execute some actions in the browser.",
+        content: currentState.final_response || "I need your approval to execute some actions in the browser.",
         created_at: new Date().toISOString(),
         interactive_components: [card]
       };
@@ -140,7 +151,7 @@ async function handleChatSend(ws: WebSocket, payload: { conversation_id: string;
   } else {
     // Normal response
     const finalResponse = currentState.final_response;
-    if (finalResponse) {
+    if (finalResponse && finalResponse.trim() !== "") {
       const aiMsg: ChatMessage = {
         id: uuidv4(),
         role: "assistant",
@@ -272,41 +283,132 @@ async function handleActionResult(
     name: "stage_browser_actions",
   });
 
-  // Inject into state and clear pending actions
-  await app.updateState(config, { messages: [toolMsg], pending_browser_actions: [] });
+  try {
+    console.log(`[handleActionResult] Received result for tool_call_id: ${toolCallId}`);
+    
+    // Inject into state and clear pending actions
+    await app.updateState(config, { messages: [toolMsg], pending_browser_actions: [] });
+    console.log(`[handleActionResult] State updated with ToolMessage.`);
 
-  ws.send(JSON.stringify({
-    type: "agent.status",
-    payload: { status: "typing" }
-  } as ServerEvent));
+    ws.send(JSON.stringify({
+      type: "agent.status",
+      payload: { status: "typing" }
+    } as ServerEvent));
 
-  // Resume graph execution so the agent can analyze the tool result
-  const stream = await app.stream(null, { ...config, streamMode: "values" });
+    console.log(`[handleActionResult] Resuming graph via app.stream(null)...`);
+    // Resume graph execution so the agent can analyze the tool result
+    const stream = await app.stream(null, { ...config, streamMode: "values" });
 
-  let currentState;
-  for await (const state of stream) {
-    currentState = state;
-  }
+    let currentState;
+    for await (const state of stream) {
+      console.log(`[handleActionResult] Graph step completed.`);
+      currentState = state;
+    }
 
-  const newStateSnapshot = await app.getState(config);
-  const finalResponse = currentState?.final_response;
-  
-  if (finalResponse) {
-    const aiMsg: ChatMessage = {
+    console.log(`[handleActionResult] Graph stream finished.`);
+    const newStateSnapshot = await app.getState(config);
+    const nextNodes = newStateSnapshot.next;
+    
+    console.log(`[handleActionResult] nextNodes:`, nextNodes);
+    console.log(`[handleActionResult] final_response:`, currentState?.final_response);
+    console.log(`[handleActionResult] pendingActions:`, currentState?.pending_browser_actions);
+
+    if (nextNodes && nextNodes.includes("human_approval")) {
+      // Agent decided to take ANOTHER action (e.g. click) after observing!
+      const pendingActions = currentState.pending_browser_actions || [];
+      const aiMsgId = uuidv4();
+      
+      const isReadOnly = pendingActions.every((a: any) => 
+        a.action === "explore_dom" || a.action === "take_screenshot"
+      );
+
+      if (isReadOnly) {
+        const aiMsg: ChatMessage = {
+          id: aiMsgId,
+          role: "assistant",
+          content: currentState?.final_response || "Observing the page...",
+          created_at: new Date().toISOString(),
+          browser_actions: pendingActions
+        };
+        messageStore[conversation_id].push(aiMsg);
+        ws.send(JSON.stringify({ type: "message.created", payload: aiMsg } as ServerEvent));
+        ws.send(JSON.stringify({ type: "agent.status", payload: { status: "running_browser" } } as ServerEvent));
+        await app.updateState(config, { requires_human_approval: false });
+      } else {
+        const actionDetails = pendingActions.map((a: any) => {
+          if (a.action === "click") return `• Click on '${a.selector}'`;
+          if (a.action === "fill") return `• Type '${a.text}' into '${a.selector}'`;
+          if (a.action === "navigate") return `• Navigate to ${a.url}`;
+          if (a.action === "scroll") return `• Scroll ${a.direction}`;
+          if (a.action === "select") return `• Select '${a.value}' in '${a.selector}'`;
+          return `• ${a.action}`;
+        }).join('\n');
+
+        const card: ConfirmationCardComponent = {
+          type: "confirmation_card",
+          id: `confirm-card-${Date.now()}`,
+          title: "Approve Browser Actions?",
+          description: `The agent wants to execute the following actions:\n\n${actionDetails}`,
+          status: "pending",
+          actions: {
+            confirm: { label: "Approve", action_id: "approve_actions" },
+            cancel: { label: "Cancel", action_id: "cancel_actions" },
+          }
+        };
+        const aiMsg: ChatMessage = {
+          id: aiMsgId,
+          role: "assistant",
+          content: currentState?.final_response || "I need your approval to execute some actions in the browser.",
+          created_at: new Date().toISOString(),
+          interactive_components: [card]
+        };
+        messageStore[conversation_id].push(aiMsg);
+        ws.send(JSON.stringify({ type: "message.created", payload: aiMsg } as ServerEvent));
+      }
+    } else {
+      // Normal text response
+      const finalResponse = currentState?.final_response;
+      
+      if (finalResponse && finalResponse.trim() !== "") {
+        const aiMsg: ChatMessage = {
+          id: uuidv4(),
+          role: "assistant",
+          content: finalResponse,
+          created_at: new Date().toISOString(),
+        };
+        messageStore[conversation_id].push(aiMsg);
+        ws.send(JSON.stringify({ type: "message.created", payload: aiMsg } as ServerEvent));
+      }
+    }
+
+  } catch (error: any) {
+    console.error("Error resuming graph:", error);
+    const errorMsg: ChatMessage = {
       id: uuidv4(),
       role: "assistant",
-      content: finalResponse,
+      content: `❌ An error occurred while reasoning: ${error.message}`,
       created_at: new Date().toISOString(),
     };
-    messageStore[conversation_id].push(aiMsg);
-    ws.send(JSON.stringify({
-      type: "message.created",
-      payload: aiMsg
-    } as ServerEvent));
+    messageStore[conversation_id].push(errorMsg);
+    ws.send(JSON.stringify({ type: "message.created", payload: errorMsg } as ServerEvent));
   }
 
   ws.send(JSON.stringify({
     type: "agent.status",
     payload: { status: "idle" }
   } as ServerEvent));
+}
+
+async function handlePageObserved(
+  ws: WebSocket,
+  payload: { conversation_id: string; elements: any[] }
+) {
+  const { conversation_id, elements } = payload;
+  const config = { configurable: { thread_id: conversation_id } };
+  
+  // Format the elements into a string representation
+  const domString = elements.map(el => `<${el.tag}${el.id ? ` id="${el.id}"` : ''}>${el.text}</${el.tag}>`).join('\n');
+  
+  // Update the latest_dom_state in the graph memory
+  await app.updateState(config, { latest_dom_state: domString });
 }
