@@ -1,0 +1,72 @@
+export type ActionType =
+  | "navigate"
+  | "click"
+  | "fill"
+  | "select"
+  | "check"
+  | "uncheck"
+  | "press_key"
+  | "scroll"
+  | "wait";
+
+export interface BrowserAction {
+  action: ActionType;
+  selector?: string;
+  url?: string;
+  text?: string;
+  value?: string;
+  key?: string;
+  wait_until?: "load" | "domcontentloaded" | "networkidle0";
+  wait_for_navigation?: boolean;
+  clear_first?: boolean;
+  direction?: "up" | "down";
+  amount?: number;
+  timeout_ms?: number;
+}
+
+export interface ButtonDescriptor {
+  label: string;
+  action_id: string;
+  style?: "primary" | "secondary" | "danger";
+}
+
+export interface ButtonGroupComponent {
+  type: "button_group";
+  id: string;
+  disabled?: boolean;
+  buttons: ButtonDescriptor[];
+}
+
+export interface ConfirmationCardComponent {
+  type: "confirmation_card";
+  id: string;
+  title: string;
+  description?: string;
+  preview_data?: Record<string, string>;
+  status?: "pending" | "confirmed" | "cancelled";
+  actions: {
+    confirm: { label: string; action_id: string };
+    cancel: { label: string; action_id: string };
+  };
+}
+
+export type InteractiveComponent = ButtonGroupComponent | ConfirmationCardComponent;
+
+export interface ChatMessage {
+  id: string;
+  role: "user" | "assistant" | "system";
+  content: string;
+  created_at: string;
+  interactive_components?: InteractiveComponent[];
+  browser_actions?: BrowserAction[];
+}
+
+export type ServerEvent =
+  | { type: "message.created"; payload: ChatMessage }
+  | { type: "message.updated"; payload: Partial<ChatMessage> & { id: string } }
+  | { type: "agent.status"; payload: { status: "idle" | "typing" | "running_browser"; detail?: string } };
+
+export type ClientEvent =
+  | { type: "conversation.join"; payload: { conversation_id: string } }
+  | { type: "chat.send"; payload: { conversation_id: string; text: string } }
+  | { type: "interaction.submit"; payload: { conversation_id: string; message_id: string; component_id: string; action_id: string } };

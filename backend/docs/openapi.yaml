@@ -1,0 +1,75 @@
+openapi: 3.0.3
+info:
+  title: AI Visualizer Backend REST API
+  description: API for fetching conversation history and checking server health.
+  version: 1.0.0
+servers:
+  - url: http://localhost:8080
+    description: Local development server
+paths:
+  /health:
+    get:
+      summary: Health check
+      description: Returns the health status of the backend.
+      responses:
+        '200':
+          description: Server is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+  /api/conversations/{id}/messages:
+    get:
+      summary: Get Conversation History
+      description: Retrieves the chat message history for a given conversation ID.
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+          description: The unique identifier for the conversation.
+      responses:
+        '200':
+          description: A list of chat messages for the conversation.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ChatMessage'
+components:
+  schemas:
+    ChatMessage:
+      type: object
+      required:
+        - id
+        - role
+        - content
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        role:
+          type: string
+          enum: [user, assistant, system]
+        content:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        interactive_components:
+          type: array
+          items:
+            type: object
+            description: See AsyncAPI documentation for detailed component schemas.
+        browser_actions:
+          type: array
+          items:
+            type: object
+            description: See AsyncAPI documentation for detailed action schemas.
