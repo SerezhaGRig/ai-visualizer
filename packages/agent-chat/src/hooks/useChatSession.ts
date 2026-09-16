@@ -114,17 +114,23 @@ export function useChatSession(options: UseChatSessionOptions): UseChatSessionRe
 
       case 'message.updated': {
         const patch = event.payload;
+        let updatedMsg: ChatMessage | null = null;
+        
         setMessages((prev) =>
           prev.map((m) => {
             if (m.id !== patch.id) return m;
             const updated = { ...m, ...patch };
-            // If update adds browser_actions, trigger callback
             if (patch.browser_actions && patch.browser_actions.length > 0) {
-              maybeTriggerBrowserActions(updated);
+              updatedMsg = updated;
             }
             return updated;
           })
         );
+        
+        if (updatedMsg) {
+          // Delay side effect to escape state updater phase
+          setTimeout(() => maybeTriggerBrowserActions(updatedMsg!), 0);
+        }
         break;
       }
 

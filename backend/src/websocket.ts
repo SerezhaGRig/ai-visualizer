@@ -107,7 +107,7 @@ async function handleChatSend(ws: WebSocket, payload: { conversation_id: string;
       } as ServerEvent));
 
       // Clear approval requirement so graph can resume when results arrive
-      await app.updateState(config, { requires_human_approval: false });
+      await app.updateState(config, { requires_human_approval: false }, "human_approval");
 
     } else {
       // Requires explicit human approval
@@ -221,7 +221,7 @@ async function handleInteractionSubmit(
     } as ServerEvent));
 
     // Clear human approval requirement
-    await app.updateState(config, { requires_human_approval: false });
+    await app.updateState(config, { requires_human_approval: false }, "human_approval");
 
     // Note: We DO NOT resume graph execution here!
     // We wait for the frontend to execute the actions via MCP and send back "action.result".
@@ -252,7 +252,7 @@ async function handleInteractionSubmit(
     } as ServerEvent));
 
     // Resume graph, maybe clearing pending actions or letting it end
-    await app.updateState(config, { requires_human_approval: false, pending_browser_actions: [] });
+    await app.updateState(config, { requires_human_approval: false, pending_browser_actions: [] }, "human_approval");
     await app.stream(null, { ...config, streamMode: "values" });
   }
 }
@@ -287,7 +287,7 @@ async function handleActionResult(
     console.log(`[handleActionResult] Received result for tool_call_id: ${toolCallId}`);
     
     // Inject into state and clear pending actions
-    await app.updateState(config, { messages: [toolMsg], pending_browser_actions: [] });
+    await app.updateState(config, { messages: [toolMsg], pending_browser_actions: [] }, "human_approval");
     console.log(`[handleActionResult] State updated with ToolMessage.`);
 
     ws.send(JSON.stringify({

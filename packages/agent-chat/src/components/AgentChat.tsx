@@ -6,7 +6,7 @@ import React, {
   type FormEvent,
   type KeyboardEvent,
 } from 'react';
-import type { AgentChatProps, ChatMessage, InteractiveComponent } from '../types';
+import type { AgentChatProps, ChatMessage, InteractiveComponent, BrowserAction } from '../types';
 import { useChatSession } from '../hooks/useChatSession';
 import { InteractiveWidget } from './InteractiveWidget';
 
@@ -243,7 +243,7 @@ export function AgentChat({
       onVisibilityRequest(false);
     }
     
-    const results = [];
+    const results: any[] = [];
 
     for (const action of actions) {
       try {
@@ -255,7 +255,7 @@ export function AgentChat({
           }
           
           const interactiveEls = Array.from(rootElement.querySelectorAll('button, a, input, h1, h2, h3'))
-            .map((el, index) => {
+            .map((el: any, index) => {
               const aiId = `ai-${index}`;
               el.setAttribute('data-ai-id', aiId);
 
@@ -392,7 +392,7 @@ export function AgentChat({
           } 
           else if (action.action === "select" && action.value !== undefined) {
             if ('value' in el) {
-              (el as HTMLSelectElement).value = action.value;
+              (el as unknown as HTMLSelectElement).value = action.value;
               el.dispatchEvent(new Event('change', { bubbles: true }));
               results.push({ action: "select", status: "success" });
             }
