@@ -98,16 +98,21 @@ function App() {
                         
                         // Grab basic DOM structure (just headings, buttons, and links for simplicity)
                         const interactiveEls = Array.from(rootElement.querySelectorAll('button, a, input, h1, h2, h3'))
-                          .map(el => {
-                            const text = el.textContent?.trim() || (el as HTMLInputElement).value || '';
-                            // Only return necessary fields to save LLM context window space
+                          .map((el, index) => {
+                            // Inject a unique data attribute so the LLM has a reliable CSS selector to use
+                            const aiId = `ai-${index}`;
+                            el.setAttribute('data-ai-id', aiId);
+
+                            const value = (el as HTMLInputElement).value;
+                            const text = el.textContent?.trim() || value || el.getAttribute('placeholder') || el.getAttribute('aria-label') || el.getAttribute('name') || '';
+                            
                             return {
                               tag: el.tagName.toLowerCase(),
                               text: text.substring(0, 100), // truncate long text
-                              id: el.id || undefined,
+                              selector: `[data-ai-id="${aiId}"]` // Provide the exact selector for the LLM
                             };
                           })
-                          .filter(el => el.text || el.id) // drop elements that are completely empty without IDs
+                          .filter(el => el.text) // drop elements that are completely empty
                           .slice(0, 50); // limit to 50 elements to avoid LLM context limits and hiccups
                     
                         results.push({ action: "explore_dom", result: interactiveEls });
@@ -159,12 +164,20 @@ function App() {
                           const currentEl = (document.querySelector(action.selector) as any) || el;
                           
                           // React 17+ attaches events at the root, and sometimes programmatic clicks 
-                          // on synthetic event handlers fail. We hack into the React props to fire it directly.
+                          // on synthetic event handlers fail for hidden/collapsed elements. We hack into the React props to fire it directly.
                           const reactPropsKey = Object.keys(currentEl).find(key => key.startsWith('__reactProps$'));
-                          if (reactPropsKey && currentEl[reactPropsKey] && currentEl[reactPropsKey].onClick) {
-                            currentEl[reactPropsKey].onClick(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+                          if (reactPropsKey && currentEl[reactPropsKey] && typeof currentEl[reactPropsKey].onClick === 'function') {
+                            currentEl[reactPropsKey].onClick({
+                              bubbles: true,
+                              cancelable: true,
+                              preventDefault: () => {},
+                              stopPropagation: () => {},
+                              target: currentEl,
+                              currentTarget: currentEl
+                            });
                           } else {
-                            // Fallback to standard DOM click
+                            // Fallback to standard DOM events
+                            currentEl.dispatchEvent(new MouseEvent('click', { view: window, bubbles: true, cancelable: true, buttons: 1 }));
                             currentEl.click();
                           }
                           
@@ -172,7 +185,9 @@ function App() {
                         } 
                         else if (action.action === "fill" && action.text !== undefined) {
                           if ('value' in el) {
-                            (el as HTMLInputElement).value = action.text;
+                            // React swallows direct assignments to value, so we must call the native setter
+                            const nativeInputValueSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+                            nativeInputValueSetter?.call(el, action.text);
                             el.dispatchEvent(new Event('input', { bubbles: true }));
                             el.dispatchEvent(new Event('change', { bubbles: true }));
                             results.push({ action: "fill", status: "success" });

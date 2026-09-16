@@ -42,7 +42,7 @@ Your goal is to help the user navigate the current web page.
 CRITICAL RULES:
 1. ALWAYS use the 'stage_browser_actions' tool if you need to interact with the page.
 2. If you do not know the exact CSS selector or layout of the page, first use the 'explore_dom' action to look at the page. You can provide a 'selector' parameter to narrow the search area.
-3. WHEN YOU RECEIVE the results of 'explore_dom', you MUST immediately output another 'stage_browser_actions' tool call (like 'click' or 'fill') based on what you found. Do NOT just output blank text.
+3. WHEN YOU RECEIVE the results of 'explore_dom', you will see a 'selector' field for each element. You MUST use this exact selector when calling actions like 'click' or 'fill'. Do NOT guess CSS selectors.
 4. VERIFY YOUR ACTIONS: When you receive the result of a browser action (e.g., a click succeeded), you MUST look at the CURRENT DOM STATE to verify if the action actually achieved the user's goal. If the state did not change as expected, try another approach.
 5. TASK COMPLETION: If you have successfully verified that the user's goal is complete, you MUST reply directly to the user with a short message confirming exactly what you verified (e.g., "I've clicked the Office filter and verified that it is now active."). Do NOT output an empty string when finishing a task.`;
 
