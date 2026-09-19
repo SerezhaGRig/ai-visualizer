@@ -28,6 +28,8 @@ export const GraphState = Annotation.Root({
   })
 });
 
+export const latestDomStates: Record<string, string> = {};
+
 // Initialize Gemini
 const llm = new ChatGoogleGenerativeAI({
   modelName: process.env.GEMINI_MODEL || "gemini-2.5-flash",
@@ -46,10 +48,13 @@ CRITICAL RULES:
 4. VERIFY YOUR ACTIONS: When you receive the result of a browser action (e.g., a click succeeded), you MUST look at the CURRENT DOM STATE to verify if the action actually achieved the user's goal. If the state did not change as expected, try another approach.
 5. TASK COMPLETION: If you have successfully verified that the user's goal is complete, you MUST reply directly to the user with a short message confirming exactly what you verified (e.g., "I've clicked the Office filter and verified that it is now active."). Do NOT output an empty string when finishing a task.`;
 
-async function callModel(state: typeof GraphState.State) {
+async function callModel(state: typeof GraphState.State, config?: any) {
+  const conversation_id = config?.configurable?.thread_id;
+  const currentDom = (conversation_id && latestDomStates[conversation_id]) ? latestDomStates[conversation_id] : state.latest_dom_state;
+
   let prompt = SYSTEM_PROMPT;
-  if (state.latest_dom_state) {
-    prompt += `\n\nCURRENT DOM STATE (automatically updated):\n${state.latest_dom_state}`;
+  if (currentDom) {
+    prompt += `\n\nCURRENT DOM STATE (automatically updated):\n${currentDom}`;
   }
 
   let messagesWithSystem = [

@@ -1,7 +1,7 @@
 import { WebSocket, WebSocketServer } from "ws";
 import { v4 as uuidv4 } from "uuid";
 import { HumanMessage, AIMessage, ToolMessage } from "@langchain/core/messages";
-import { app, checkpointer } from "./graph.js";
+import { app, checkpointer, latestDomStates } from "./graph.js";
 import { ClientEvent, ServerEvent, ChatMessage, ConfirmationCardComponent } from "./types.js";
 
 // Keep a minimal in-memory store for chat messages per conversation
@@ -347,7 +347,7 @@ async function handleActionResult(
         messageStore[conversation_id].push(aiMsg);
         ws.send(JSON.stringify({ type: "message.created", payload: aiMsg } as ServerEvent));
         ws.send(JSON.stringify({ type: "agent.status", payload: { status: "running_browser" } } as ServerEvent));
-        await app.updateState(config, { requires_human_approval: false });
+        await app.updateState(config, { requires_human_approval: false }, "human_approval");
       } else {
         const actionDetails = pendingActions.map((a: any) => {
           if (a.action === "click") return `• Click on '${a.selector}'`;
@@ -418,11 +418,9 @@ async function handlePageObserved(
   payload: { conversation_id: string; elements: any[] }
 ) {
   const { conversation_id, elements } = payload;
-  const config = { configurable: { thread_id: conversation_id } };
   
   // Format the elements into a string representation
   const domString = elements.map(el => `<${el.tag}${el.id ? ` id="${el.id}"` : ''}>${el.text}</${el.tag}>`).join('\n');
   
-  // Update the latest_dom_state in the graph memory
-  await app.updateState(config, { latest_dom_state: domString });
+  latestDomStates[conversation_id] = domString;
 }
