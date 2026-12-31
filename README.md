@@ -1,6 +1,6 @@
 # AI Visualizer (with MCP Browser Automation)
 
-This project features a real-time, multi-agent AI backend using LangGraph, connected to a React frontend. The AI agent can perform native browser automation on your machine using the **Model Context Protocol (MCP)** via a Chrome extension.
+This project features a real-time, Human-in-the-Loop AI browser automation backend built with **Python**, **FastAPI**, **WebSockets**, **LangChain**, and **LangGraph**, connected to a React frontend. The AI agent can perform browser automation using a frontend-proxied **Model Context Protocol (MCP)** architecture via a Chrome extension.
 
 The architecture is **Frontend-Proxied**:
 1. You chat with the AI in the frontend UI.
@@ -13,9 +13,10 @@ The architecture is **Frontend-Proxied**:
 
 ## 🛠️ Prerequisites
 
-1. **Node.js** (v18 or higher)
-2. **Google Chrome** browser
-3. A **Gemini API Key** (for the LangGraph AI backend)
+1. **Python 3.11+** (for the FastAPI + LangGraph backend)
+2. **Node.js** (v18 or higher, for the React frontend)
+3. **Google Chrome** browser
+4. An **LLM API Key** (model-agnostic via LangChain — works with Google, OpenAI, Anthropic, Ollama, etc.)
 
 ---
 
@@ -35,27 +36,44 @@ Install the [Browser MCP Extension](https://chromewebstore.google.com/detail/bro
 
 ---
 
-## ⚙️ Step 2: Setup and Run the Backend
+## ⚙️ Step 2: Setup and Run the Backend (Python + FastAPI)
 
-The backend is built with Express, WebSockets, and LangGraph.js.
+The backend is built with **Python**, **FastAPI**, **WebSockets**, **LangChain**, and **LangGraph**.
 
 1. Open a new terminal and navigate to the backend directory:
    ```bash
    cd backend
    ```
-2. Install dependencies:
+2. Create and activate a virtual environment:
    ```bash
-   npm install
+   python -m venv .venv
+   # Windows PowerShell
+   .\.venv\Scripts\Activate.ps1
+   # macOS / Linux
+   source .venv/bin/activate
    ```
-3. Create a `.env` file in the `backend/` directory and add your Gemini API Key:
+3. Install dependencies:
+   ```bash
+   pip install -r requirements.txt
+   ```
+4. Copy `.env.example` to `.env` and configure your preferred LLM provider:
    ```env
-   GEMINI_API_KEY=your_actual_api_key_here
+   LLM_PROVIDER=google_genai
+   LLM_MODEL=
+   GEMINI_API_KEY=your_api_key_here
+   PORT=8080
    ```
-4. Start the backend development server:
+   *(To use another provider such as OpenAI, Anthropic, or Ollama, install its LangChain integration package and set `LLM_PROVIDER`, `LLM_MODEL`, and the corresponding API key.)*
+5. Start the FastAPI server:
    ```bash
-   npm run dev
+   uvicorn app.main:app --host 0.0.0.0 --port 8080 --reload
    ```
-   *The backend WebSocket server will start (usually on `ws://localhost:8080`).*
+   *The REST API (with interactive Swagger UI at `http://localhost:8080/docs`) and WebSocket server (`ws://localhost:8080`) will start.*
+
+To run the backend test suite (requires `pytest` in `.venv`):
+```bash
+pytest -v
+```
 
 ---
 
