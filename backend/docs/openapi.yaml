@@ -1,16 +1,20 @@
 openapi: 3.0.3
 info:
   title: AI Visualizer Backend REST API
-  description: API for fetching conversation history and checking server health.
-  version: 1.0.0
+  description: >-
+    REST API for the Python FastAPI + LangChain + LangGraph multi-agent backend,
+    providing health checks, bot & OpenAPI data-source administration,
+    conversation history rehydration, and voice dictation transcription.
+  version: 2.0.0
 servers:
   - url: http://localhost:8080
-    description: Local development server
+    description: Local FastAPI server
+
 paths:
   /health:
     get:
       summary: Health check
-      description: Returns the health status of the backend.
+      description: Returns server health and active storage backend mode.
       responses:
         '200':
           description: Server is healthy
@@ -18,39 +22,225 @@ paths:
             application/json:
               schema:
                 type: object
+                required: [status, storage_mode]
                 properties:
                   status:
                     type: string
                     example: ok
-  /api/conversations/{id}/messages:
+                  storage_mode:
+                    type: string
+                    enum: [memory, postgres]
+                    example: memory
+
+  /api/bots:
     get:
-      summary: Get Conversation History
-      description: Retrieves the chat message history for a given conversation ID.
+      summary: List all bot configurations
+      security:
+        - AdminBearerAuth: []
+      responses:
+        '200':
+          description: List of bot configurations
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/BotConfig'
+        '401':
+          description: Missing or invalid admin bearer token
+
+  /api/bots/{bot_id}:
+    get:
+      summary: Get a bot configuration by ID
       parameters:
         - in: path
-          name: id
+          name: bot_id
           required: true
           schema:
             type: string
-          description: The unique identifier for the conversation.
       responses:
         '200':
-          description: A list of chat messages for the conversation.
+          description: Bot configuration (or default fallback)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BotConfig'
+        '404':
+          description: Bot configuration not found
+    post:
+      summary: Create or update a bot configuration
+      security:
+        - AdminBearerAuth: []
+      parameters:
+        - in: path
+          name: bot_id
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BotConfigInput'
+      responses:
+        '200':
+          description: Bot configuration saved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+        '401':
+          description: Missing or invalid admin bearer token
+    delete:
+      summary: Delete a bot configuration
+      security:
+        - AdminBearerAuth: []
+      parameters:
+        - in: path
+          name: bot_id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Bot configuration deleted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+        '401':
+          description: Missing or invalid admin bearer token
+
+  /api/conversations/{conversation_id}/messages:
+    get:
+      summary: Get conversation message history
+      parameters:
+        - in: path
+          name: conversation_id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Ordered list of chat messages for the conversation
           content:
             application/json:
               schema:
                 type: array
                 items:
                   $ref: '#/components/schemas/ChatMessage'
+
+  /api/transcribe:
+    post:
+      summary: Transcribe uploaded voice audio to text
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [audio]
+              properties:
+                audio:
+                  type: string
+                  format: binary
+                  description: Audio recording (e.g. audio/webm, audio/wav, audio/mp4)
+      responses:
+        '200':
+          description: Transcribed text
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [text]
+                properties:
+                  text:
+                    type: string
+                    example: Filter the catalog by Scandinavian bedrooms
+        '400':
+          description: Empty or missing audio file
+
 components:
+  securitySchemes:
+    AdminBearerAuth:
+      type: http
+      scheme: bearer
+      description: Must match `BOT_CONFIG_ADMIN_TOKEN` configured on the server.
+
   schemas:
+    SuccessResponse:
+      type: object
+      required: [success]
+      properties:
+        success:
+          type: boolean
+          example: true
+
+    DataSourceAuth:
+      type: object
+      required: [type, token]
+      properties:
+        type:
+          type: string
+          enum: [bearer, api_key, basic]
+        token:
+          type: string
+        headerName:
+          type: string
+
+    RestDataSourceConfig:
+      type: object
+      required: [id, baseUrl]
+      properties:
+        id:
+          type: string
+        baseUrl:
+          type: string
+        specUrl:
+          type: string
+          description: URL to an OpenAPI 3.x / Swagger spec or Lean Spec JSON.
+        allowedMethods:
+          type: array
+          items:
+            type: string
+            enum: [GET, POST, PUT, PATCH, DELETE]
+        auth:
+          $ref: '#/components/schemas/DataSourceAuth'
+        headers:
+          type: object
+          additionalProperties:
+            type: string
+
+    BotConfigInput:
+      type: object
+      required: [name]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        systemPrompt:
+          type: string
+        capabilities:
+          type: array
+          items:
+            type: string
+            example: browser
+        dataSources:
+          type: array
+          items:
+            $ref: '#/components/schemas/RestDataSourceConfig'
+
+    BotConfig:
+      allOf:
+        - $ref: '#/components/schemas/BotConfigInput'
+        - type: object
+          required: [id, name]
+
     ChatMessage:
       type: object
-      required:
-        - id
-        - role
-        - content
-        - created_at
+      required: [id, role, content, created_at]
       properties:
         id:
           type: string
@@ -63,13 +253,15 @@ components:
         created_at:
           type: string
           format: date-time
+        isHidden:
+          type: boolean
         interactive_components:
           type: array
           items:
             type: object
-            description: See AsyncAPI documentation for detailed component schemas.
-        browser_actions:
+            description: Interactive UI cards/toasts (see AsyncAPI spec).
+        tool_requests:
           type: array
           items:
             type: object
-            description: See AsyncAPI documentation for detailed action schemas.
+            description: MCP JSON-RPC 2.0 tool call requests (see AsyncAPI spec).

@@ -1,51 +1,52 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import type {
   AgentStatusState,
-  BrowserAction,
   ChatMessage,
   ClientEvent,
   InteractiveComponent,
-  ServerEvent,
+  McpToolCallRequest,
+  McpToolCallResponse,
+  McpToolListResponse,
 } from '../types';
+import { useWebSocket } from './useWebSocket';
+import { useMessageHandlers } from './useMessageHandlers';
+import { useChatHistory } from './useChatHistory';
+import { logger } from '../utils/logger';
 
-/* ------------------------------------------------------------------ */
-/*  Configuration                                                      */
-/* ------------------------------------------------------------------ */
-
-interface UseChatSessionOptions {
+export interface UseChatSessionOptions {
   conversationId: string;
   wsUrl: string;
   historyApiUrl: string;
   authToken?: string;
-  onBrowserActionsReceived?: (
-    actions: BrowserAction[], 
-    message: ChatMessage,
-    sendResult: (results: any) => void
+  capabilities?: string[];
+  botId?: string;
+  /** Fired when MCP tool call requests arrive for browser execution */
+  onToolCallsReceived?: (
+    requests: McpToolCallRequest[],
+    sendResponse: (responses: McpToolCallResponse[]) => void,
   ) => void;
+
+  /** Called when the backend requests a tools/list from the client */
+  onToolsListRequest?: (conversationId: string) => void;
 }
 
-interface UseChatSessionReturn {
+export interface UseChatSessionReturn {
   messages: ChatMessage[];
   agentStatus: AgentStatusState;
   isConnected: boolean;
   isLoadingHistory: boolean;
   sendMessage: (text: string) => void;
-  submitInteraction: (messageId: string, componentId: string, actionId: string) => void;
-  sendActionResult: (messageId: string, results: any) => void;
-  sendPageObservation: (elements: any[]) => void;
+  submitInteraction: (
+    messageId: string,
+    componentId: string,
+    actionId: string,
+    selectedItems?: string[],
+  ) => void;
+  sendToolResponse: (messageId: string, responses: McpToolCallResponse[]) => void;
+
+  sendToolListResponse: (response: McpToolListResponse) => void;
+  updateCapabilities: (caps: string[]) => void;
 }
-
-/* ------------------------------------------------------------------ */
-/*  Constants                                                          */
-/* ------------------------------------------------------------------ */
-
-const INITIAL_RECONNECT_DELAY_MS = 1000;
-const MAX_RECONNECT_DELAY_MS = 30_000;
-const BACKOFF_MULTIPLIER = 2;
-
-/* ------------------------------------------------------------------ */
-/*  Hook                                                               */
-/* ------------------------------------------------------------------ */
 
 export function useChatSession(options: UseChatSessionOptions): UseChatSessionReturn {
   const {
@@ -53,278 +54,147 @@ export function useChatSession(options: UseChatSessionOptions): UseChatSessionRe
     wsUrl,
     historyApiUrl,
     authToken,
-    onBrowserActionsReceived,
+    capabilities,
+    botId,
+    onToolCallsReceived,
+    onToolsListRequest,
   } = options;
 
-  // ── State ────────────────────────────────────────────────────────
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [agentStatus, setAgentStatus] = useState<AgentStatusState>({ status: 'idle' });
-  const [isConnected, setIsConnected] = useState(false);
-  const [isLoadingHistory, setIsLoadingHistory] = useState(true);
-
-  // ── Refs for stable callbacks ────────────────────────────────────
-  const wsRef = useRef<WebSocket | null>(null);
-  const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const reconnectDelayRef = useRef(INITIAL_RECONNECT_DELAY_MS);
-  const mountedRef = useRef(true);
+  const wsUrlWithToken = authToken ? `${wsUrl}?token=${encodeURIComponent(authToken)}` : wsUrl;
   const conversationIdRef = useRef(conversationId);
-  const onBrowserActionsRef = useRef(onBrowserActionsReceived);
+  useEffect(() => {
+    conversationIdRef.current = conversationId;
+  }, [conversationId]);
 
-  // Keep refs in sync
-  useEffect(() => { conversationIdRef.current = conversationId; }, [conversationId]);
-  useEffect(() => { onBrowserActionsRef.current = onBrowserActionsReceived; }, [onBrowserActionsReceived]);
+  // Ref to hold wsSend for tool callbacks before useWebSocket completes initialization
+  const wsSendRef = useRef<(event: ClientEvent) => void>(() => {});
 
-  // ── Send helper ──────────────────────────────────────────────────
-  const wsSend = useCallback((event: ClientEvent) => {
-    const ws = wsRef.current;
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify(event));
-    }
+  const sendToolResponse = useCallback((messageId: string, responses: McpToolCallResponse[]) => {
+    wsSendRef.current({
+      type: 'tools.response',
+      payload: { conversation_id: conversationIdRef.current, message_id: messageId, responses },
+    });
   }, []);
 
-  // ── Apply browser-actions callback ───────────────────────────────
-  const maybeTriggerBrowserActions = useCallback((msg: ChatMessage) => {
-    if (msg.browser_actions && msg.browser_actions.length > 0 && onBrowserActionsRef.current) {
-      onBrowserActionsRef.current(msg.browser_actions, msg, (results) => {
-        wsSend({
-          type: 'action.result',
-          payload: {
-            conversation_id: conversationIdRef.current,
-            message_id: msg.id,
-            results,
-          },
-        });
-      });
-    }
-  }, [wsSend]);
+  // -- Event Handlers & State --
+  const {
+    messages,
+    setMessages,
+    agentStatus,
+    setAgentStatus,
+    handleServerEvent,
+    addOptimisticMessage,
+  } = useMessageHandlers({
+    conversationId,
+    onToolCallsReceived,
+    sendToolResponse,
+    onToolsListRequest,
+  });
 
-  // ── Message handlers ─────────────────────────────────────────────
-  const handleServerEvent = useCallback((event: ServerEvent) => {
-    switch (event.type) {
-      case 'message.created': {
-        const newMsg = event.payload;
-        setMessages((prev) => {
-          // Deduplicate by id
-          if (prev.some((m) => m.id === newMsg.id)) return prev;
-          return [...prev, newMsg];
-        });
-        maybeTriggerBrowserActions(newMsg);
-        break;
-      }
+  // -- WebSocket Connection --
+  const { isConnected, wsSend } = useWebSocket({
+    url: wsUrlWithToken,
 
-      case 'message.updated': {
-        const patch = event.payload;
-        let updatedMsg: ChatMessage | null = null;
-        
-        setMessages((prev) =>
-          prev.map((m) => {
-            if (m.id !== patch.id) return m;
-            const updated = { ...m, ...patch };
-            if (patch.browser_actions && patch.browser_actions.length > 0) {
-              updatedMsg = updated;
-            }
-            return updated;
-          })
-        );
-        
-        if (updatedMsg) {
-          // Delay side effect to escape state updater phase
-          setTimeout(() => maybeTriggerBrowserActions(updatedMsg!), 0);
-        }
-        break;
-      }
-
-      case 'agent.status':
-        setAgentStatus(event.payload);
-        break;
-    }
-  }, [maybeTriggerBrowserActions]);
-
-  // ── WebSocket connection ─────────────────────────────────────────
-  const connect = useCallback(() => {
-    if (!mountedRef.current) return;
-
-    // Clean up any existing connection
-    if (wsRef.current) {
-      wsRef.current.onopen = null;
-      wsRef.current.onclose = null;
-      wsRef.current.onmessage = null;
-      wsRef.current.onerror = null;
-      if (wsRef.current.readyState === WebSocket.OPEN || wsRef.current.readyState === WebSocket.CONNECTING) {
-        wsRef.current.close();
-      }
-    }
-
-    // Build URL with optional token
-    const url = authToken ? `${wsUrl}?token=${encodeURIComponent(authToken)}` : wsUrl;
-
-    const ws = new WebSocket(url);
-    wsRef.current = ws;
-
-    ws.onopen = () => {
-      if (!mountedRef.current) return;
-      setIsConnected(true);
-      reconnectDelayRef.current = INITIAL_RECONNECT_DELAY_MS;
-
-      // Join conversation
+    onMessage: handleServerEvent,
+    onConnect: () => {
+      logger.info(
+        'Session',
+        `🤝 Joining conversation [${conversationIdRef.current}] with capabilities: [${(capabilities || []).join(', ')}]`,
+      );
       wsSend({
         type: 'conversation.join',
-        payload: { conversation_id: conversationIdRef.current },
+        payload: { conversation_id: conversationIdRef.current, capabilities, bot_id: botId },
       });
-    };
-
-    ws.onmessage = (event: MessageEvent) => {
-      if (!mountedRef.current) return;
-      try {
-        const serverEvent = JSON.parse(event.data as string) as ServerEvent;
-        handleServerEvent(serverEvent);
-      } catch {
-        console.warn('[agent-chat] Failed to parse server event:', event.data);
-      }
-    };
-
-    ws.onerror = (event) => {
-      console.error('[agent-chat] WebSocket error:', event);
-    };
-
-    ws.onclose = () => {
-      if (!mountedRef.current) return;
-      setIsConnected(false);
+    },
+    onDisconnect: () => {
       setAgentStatus({ status: 'idle' });
+    },
+  });
 
-      // Reconnect with exponential backoff
-      const delay = reconnectDelayRef.current;
-      reconnectDelayRef.current = Math.min(delay * BACKOFF_MULTIPLIER, MAX_RECONNECT_DELAY_MS);
-
-      reconnectTimerRef.current = setTimeout(() => {
-        if (mountedRef.current) connect();
-      }, delay);
-    };
-  }, [wsUrl, authToken, wsSend, handleServerEvent]);
-
-  // ── REST: Fetch history ──────────────────────────────────────────
+  // Keep backend updated if the conversation ID changes while already connected
   useEffect(() => {
-    let cancelled = false;
-
-    async function fetchHistory() {
-      setIsLoadingHistory(true);
-      setMessages([]);
-      setAgentStatus({ status: 'idle' });
-
-      try {
-        const headers: HeadersInit = { 'Content-Type': 'application/json' };
-        if (authToken) headers['Authorization'] = `Bearer ${authToken}`;
-
-        const response = await fetch(`${historyApiUrl}/${conversationId}/messages`, { headers });
-
-        if (!response.ok) {
-          throw new Error(`History fetch failed: ${response.status} ${response.statusText}`);
-        }
-
-        const data: ChatMessage[] = await response.json();
-
-        if (!cancelled) {
-          setMessages(data);
-        }
-      } catch (err) {
-        console.error('[agent-chat] Failed to fetch history:', err);
-        // Continue with empty state — WS will bring in new messages
-      } finally {
-        if (!cancelled) setIsLoadingHistory(false);
-      }
-    }
-
-    fetchHistory();
-
-    return () => { cancelled = true; };
-  }, [conversationId, historyApiUrl, authToken]);
-
-  // ── WebSocket lifecycle ──────────────────────────────────────────
-  useEffect(() => {
-    mountedRef.current = true;
-    connect();
-
-    return () => {
-      mountedRef.current = false;
-
-      if (reconnectTimerRef.current) {
-        clearTimeout(reconnectTimerRef.current);
-        reconnectTimerRef.current = null;
-      }
-
-      if (wsRef.current) {
-        wsRef.current.onopen = null;
-        wsRef.current.onclose = null;
-        wsRef.current.onmessage = null;
-        wsRef.current.onerror = null;
-        wsRef.current.close();
-        wsRef.current = null;
-      }
-    };
-  }, [connect]);
-
-  // ── Reconnect on conversationId change ───────────────────────────
-  useEffect(() => {
-    // If already connected, re-join the new conversation
-    if (wsRef.current?.readyState === WebSocket.OPEN) {
+    if (isConnected) {
+      logger.info('Session', `🔄 Conversation ID switched to [${conversationId}] while connected`);
       wsSend({
         type: 'conversation.join',
-        payload: { conversation_id: conversationId },
+        payload: { conversation_id: conversationId, capabilities, bot_id: botId },
       });
     }
-  }, [conversationId, wsSend]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [conversationId, isConnected]); // intentional: don't re-run if capabilities change here (updateCapabilities handles that)
 
-  // ── Public API ───────────────────────────────────────────────────
+  // -- Fetch REST History --
+  const { isLoadingHistory } = useChatHistory({
+    conversationId,
+    historyApiUrl,
+    authToken,
+    setMessages,
+    setAgentStatus,
+  });
 
-  const sendMessage = useCallback((text: string) => {
-    const trimmed = text.trim();
-    if (!trimmed) return;
+  // -- Public Methods --
+  const sendMessage = useCallback(
+    (text: string) => {
+      const trimmed = text.trim();
+      if (!trimmed) return;
 
-    // Optimistic local message
-    const optimisticMsg: ChatMessage = {
-      id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-      role: 'user',
-      content: trimmed,
-      created_at: new Date().toISOString(),
-    };
+      logger.info(
+        'Session',
+        `💬 Sending message: "${trimmed.slice(0, 60)}${trimmed.length > 60 ? '...' : ''}"`,
+      );
 
-    setMessages((prev) => [...prev, optimisticMsg]);
+      const optimisticMsg: ChatMessage = {
+        id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        role: 'user',
+        content: trimmed,
+        created_at: new Date().toISOString(),
+      };
 
-    wsSend({
-      type: 'chat.send',
-      payload: { conversation_id: conversationIdRef.current, text: trimmed },
-    });
-  }, [wsSend]);
+      addOptimisticMessage(optimisticMsg);
+      setAgentStatus({ status: 'typing' });
+
+      wsSend({
+        type: 'chat.send',
+        payload: { conversation_id: conversationIdRef.current, text: trimmed },
+      });
+    },
+    [wsSend, addOptimisticMessage, setAgentStatus],
+  );
 
   const submitInteraction = useCallback(
-    (messageId: string, componentId: string, actionId: string) => {
-      // Immediately disable the component locally
+    (messageId: string, componentId: string, actionId: string, selectedItems?: string[]) => {
+      logger.info('UI', `👆 Interactive submission: [${componentId}] -> "${actionId}"`, {
+        messageId,
+        selectedItems,
+      });
+
       setMessages((prev) =>
         prev.map((m) => {
           if (m.id !== messageId || !m.interactive_components) return m;
           return {
             ...m,
-            interactive_components: m.interactive_components.map(
-              (comp): InteractiveComponent => {
-                if (comp.id !== componentId) return comp;
+            interactive_components: m.interactive_components.map((comp): InteractiveComponent => {
+              if (comp.id !== componentId) return comp;
+              if (comp.type === 'button_group') return { ...comp, disabled: true };
+              if (comp.type === 'confirmation_card') {
+                const isConfirm = comp.actions.confirm.action_id === actionId;
 
-                if (comp.type === 'button_group') {
-                  return { ...comp, disabled: true };
-                }
+                // Optimistically update items selected state if selectedItems provided
+                const updatedItems = comp.items?.map((item) => ({
+                  ...item,
+                  selected: selectedItems ? selectedItems.includes(item.id) : item.selected,
+                }));
 
-                if (comp.type === 'confirmation_card') {
-                  const isConfirm = comp.actions.confirm.action_id === actionId;
-                  return {
-                    ...comp,
-                    status: isConfirm ? 'confirmed' : 'cancelled',
-                  };
-                }
-
-                return comp;
+                return {
+                  ...comp,
+                  status: isConfirm ? 'confirmed' : 'cancelled',
+                  items: updatedItems,
+                };
               }
-            ),
+              return comp;
+            }),
           };
-        })
+        }),
       );
 
       wsSend({
@@ -334,32 +204,38 @@ export function useChatSession(options: UseChatSessionOptions): UseChatSessionRe
           message_id: messageId,
           component_id: componentId,
           action_id: actionId,
+          selected_items: selectedItems,
         },
       });
     },
-    [wsSend]
+    [wsSend, setMessages],
   );
 
-  const sendActionResult = useCallback((messageId: string, results: any) => {
-    wsSend({
-      type: 'action.result',
-      payload: {
-        conversation_id: conversationIdRef.current,
-        message_id: messageId,
-        results,
-      },
-    });
+  useEffect(() => {
+    wsSendRef.current = wsSend;
   }, [wsSend]);
 
-  const sendPageObservation = useCallback((elements: any[]) => {
-    wsSend({
-      type: 'page.observed',
-      payload: {
-        conversation_id: conversationIdRef.current,
-        elements,
-      },
-    });
-  }, [wsSend]);
+  const sendToolListResponse = useCallback(
+    (response: McpToolListResponse) => {
+      logger.debug('MCP', `Sending tools.list_response with ${response.result.tools.length} tools`);
+      wsSend({
+        type: 'tools.list_response',
+        payload: { conversation_id: conversationIdRef.current, response },
+      });
+    },
+    [wsSend],
+  );
+
+  const updateCapabilities = useCallback(
+    (caps: string[]) => {
+      logger.info('Session', `Updating capabilities: [${caps.join(', ')}]`);
+      wsSend({
+        type: 'settings.update',
+        payload: { conversation_id: conversationIdRef.current, capabilities: caps },
+      });
+    },
+    [wsSend],
+  );
 
   return {
     messages,
@@ -368,7 +244,9 @@ export function useChatSession(options: UseChatSessionOptions): UseChatSessionRe
     isLoadingHistory,
     sendMessage,
     submitInteraction,
-    sendActionResult,
-    sendPageObservation,
+    sendToolResponse,
+
+    sendToolListResponse,
+    updateCapabilities,
   };
 }

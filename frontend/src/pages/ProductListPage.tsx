@@ -1,92 +1,23 @@
-import { useState, useEffect, useCallback } from 'react';
-import type { Product, Category, Style, FilterState } from '../types';
-import { api } from '../apiClient';
 import FilterBar from '../components/FilterBar';
 import ProductCard from '../components/ProductCard';
+import ProductListHero from '../components/ProductListHero';
+import { useProductList } from '../hooks/useProductList';
 
 export default function ProductListPage() {
-  const [products, setProducts] = useState<Product[]>([]);
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [styles, setStyles] = useState<Style[]>([]);
-  const [priceRange, setPriceRange] = useState<[number, number]>([0, 100000]);
-  const [loading, setLoading] = useState(true);
-  const [filters, setFilters] = useState<FilterState>({
-    categories: [],
-    styles: [],
-    priceRange: [0, 100000],
-    searchQuery: '',
-    sortBy: 'featured',
-  });
-
-  // Load initial metadata
-  useEffect(() => {
-    async function loadMeta() {
-      const [cats, stls, range] = await Promise.all([
-        api.getCategories(),
-        api.getStyles(),
-        api.getPriceRange(),
-      ]);
-      setCategories(cats);
-      setStyles(stls);
-      setPriceRange(range);
-      setFilters((prev) => ({ ...prev, priceRange: range }));
-    }
-    loadMeta();
-  }, []);
-
-  // Fetch products when filters change
-  const fetchProducts = useCallback(async () => {
-    setLoading(true);
-    const result = await api.getProducts(filters);
-    setProducts(result);
-    setLoading(false);
-  }, [filters]);
-
-  useEffect(() => {
-    fetchProducts();
-  }, [fetchProducts]);
+  const {
+    products,
+    categories,
+    styles,
+    priceRange,
+    loading,
+    filters,
+    setFilters,
+  } = useProductList();
 
   return (
     <main className="min-h-screen bg-dark-900 pt-24 pb-20">
       {/* Hero Section */}
-      <section className="max-w-7xl mx-auto px-6 mb-12">
-        <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-dark-700 via-dark-800 to-dark-900 p-10 md:p-16 border border-white/5">
-          {/* Decorative elements */}
-          <div className="absolute top-0 right-0 w-80 h-80 bg-gold-500/5 rounded-full blur-[100px]" />
-          <div className="absolute bottom-0 left-0 w-60 h-60 bg-gold-400/5 rounded-full blur-[80px]" />
-
-          <div className="relative z-10">
-            <p className="text-gold-400 text-xs uppercase tracking-[0.25em] font-semibold mb-4">
-              Curated Collection
-            </p>
-            <h1 className="font-display text-4xl md:text-5xl lg:text-6xl font-bold text-cream-50 mb-4 leading-tight">
-              Exquisite House
-              <br />
-              <span className="text-gold-gradient">Interior Designs</span>
-            </h1>
-            <p className="text-cream-300/50 text-lg max-w-xl leading-relaxed">
-              Discover handpicked interior concepts from world-renowned designers.
-              Each space is crafted to inspire and transform your home.
-            </p>
-
-            {/* Stats */}
-            <div className="flex gap-10 mt-10">
-              <div>
-                <p className="text-3xl font-bold text-cream-50">{products.length}</p>
-                <p className="text-xs text-cream-300/40 uppercase tracking-wider mt-1">Designs</p>
-              </div>
-              <div>
-                <p className="text-3xl font-bold text-cream-50">{categories.length}</p>
-                <p className="text-xs text-cream-300/40 uppercase tracking-wider mt-1">Room Types</p>
-              </div>
-              <div>
-                <p className="text-3xl font-bold text-cream-50">{styles.length}</p>
-                <p className="text-xs text-cream-300/40 uppercase tracking-wider mt-1">Styles</p>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
+      <ProductListHero products={products} categories={categories} styles={styles} />
 
       {/* Filter Section */}
       <section className="max-w-7xl mx-auto px-6 mb-8">
@@ -135,7 +66,7 @@ export default function ProductListPage() {
           </div>
         ) : (
           /* Product Grid */
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 md:gap-8">
             {products.map((product, index) => (
               <ProductCard key={product.id} product={product} index={index} />
             ))}

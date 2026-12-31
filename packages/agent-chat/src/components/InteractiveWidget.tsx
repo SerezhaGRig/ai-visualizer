@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type {
   ButtonGroupComponent,
   ConfirmationCardComponent,
@@ -10,7 +11,7 @@ import type {
 
 interface InteractiveWidgetProps {
   component: InteractiveComponent;
-  onSubmit: (actionId: string) => void;
+  onSubmit: (actionId: string, selectedItems?: string[]) => void;
 }
 
 /* ------------------------------------------------------------------ */
@@ -25,16 +26,16 @@ function ButtonGroup({
   onSubmit: (actionId: string) => void;
 }) {
   const styleMap: Record<string, string> = {
-    primary:
-      'ac-bg-blue-600 ac-text-white hover:ac-bg-blue-700 ac-shadow-sm hover:ac-shadow-md',
-    secondary:
-      'ac-bg-white/10 ac-text-slate-200 hover:ac-bg-white/15 ac-border ac-border-white/10',
-    danger:
-      'ac-bg-red-600/90 ac-text-white hover:ac-bg-red-700 ac-shadow-sm',
+    primary: 'ac-bg-blue-600 ac-text-white hover:ac-bg-blue-700 ac-shadow-sm hover:ac-shadow-md',
+    secondary: 'ac-bg-white/10 ac-text-slate-200 hover:ac-bg-white/15 ac-border ac-border-white/10',
+    danger: 'ac-bg-red-600/90 ac-text-white hover:ac-bg-red-700 ac-shadow-sm',
   };
 
   return (
-    <div className="ac-flex ac-flex-wrap ac-gap-2 ac-mt-3" data-widget-id={component.id}>
+    <div
+      className="ac-btn-group ac-flex ac-flex-wrap ac-gap-2 ac-mt-3"
+      data-widget-id={component.id}
+    >
       {component.buttons.map((btn) => {
         const variant = btn.style ?? 'secondary';
         const disabled = component.disabled === true;
@@ -78,9 +79,28 @@ function ConfirmationCard({
   onSubmit,
 }: {
   component: ConfirmationCardComponent;
-  onSubmit: (actionId: string) => void;
+  onSubmit: (actionId: string, selectedItems?: string[]) => void;
 }) {
   const isResolved = component.status === 'confirmed' || component.status === 'cancelled';
+
+  const selectionMode = component.selection_mode || 'multiple';
+
+  // Initialize selected items state
+  const [selectedIds, setSelectedIds] = useState<string[]>(() => {
+    if (selectionMode === 'none') {
+      return component.items?.map((item) => item.id) || [];
+    }
+    return component.items?.filter((item) => item.selected !== false).map((item) => item.id) || [];
+  });
+
+  const handleSelect = (id: string) => {
+    if (isResolved || selectionMode === 'none') return;
+    if (selectionMode === 'single') {
+      setSelectedIds([id]);
+    } else {
+      setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+    }
+  };
 
   const statusBadge: Record<string, { label: string; className: string }> = {
     confirmed: {
@@ -104,9 +124,9 @@ function ConfirmationCard({
       data-widget-id={component.id}
     >
       {/* Header */}
-      <div className="ac-px-5 ac-py-4 ac-border-b ac-border-white/5">
+      <div className="ac-card-section ac-px-5 ac-py-4 ac-border-b ac-border-white/5">
         <div className="ac-flex ac-items-center ac-justify-between ac-gap-3">
-          <div className="ac-flex ac-items-center ac-gap-2.5">
+          <div className="ac-flex ac-items-center ac-gap-2.5 ac-min-w-0">
             <div
               className={[
                 'ac-w-8 ac-h-8 ac-rounded-lg ac-flex ac-items-center ac-justify-center ac-text-sm',
@@ -135,14 +155,64 @@ function ConfirmationCard({
             {component.description}
           </p>
         )}
+
+        {/* Selectable Items */}
+        {component.items && component.items.length > 0 && (
+          <div className="ac-mt-3 ac-space-y-2">
+            {component.items.map((item) => {
+              const isSelected = selectedIds.includes(item.id);
+              const isInteractive = !isResolved && selectionMode !== 'none';
+
+              return (
+                <label
+                  key={item.id}
+                  className={[
+                    'ac-flex ac-items-start ac-gap-3 ac-p-2 ac-rounded-lg ac-transition-colors',
+                    isInteractive ? 'hover:ac-bg-white/5 ac-cursor-pointer' : 'ac-opacity-80',
+                    isSelected && isInteractive ? 'ac-bg-white/[0.03]' : '',
+                    isResolved && !isSelected ? 'ac-opacity-30 ac-hidden' : '',
+                  ].join(' ')}
+                >
+                  <div className="ac-pt-0.5">
+                    {selectionMode === 'multiple' && (
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => handleSelect(item.id)}
+                        disabled={isResolved}
+                        className="ac-w-4 ac-h-4 ac-rounded ac-border-white/20 ac-bg-white/10 ac-text-blue-500 focus:ac-ring-blue-500/50 ac-transition-all"
+                      />
+                    )}
+                    {selectionMode === 'single' && (
+                      <input
+                        type="radio"
+                        name={`group-${component.id}`}
+                        checked={isSelected}
+                        onChange={() => handleSelect(item.id)}
+                        disabled={isResolved}
+                        className="ac-w-4 ac-h-4 ac-rounded-full ac-border-white/20 ac-bg-white/10 ac-text-blue-500 focus:ac-ring-blue-500/50 ac-transition-all"
+                      />
+                    )}
+                    {selectionMode === 'none' && (
+                      <span className="ac-w-1.5 ac-h-1.5 ac-mt-2 ac-rounded-full ac-bg-slate-500 ac-block" />
+                    )}
+                  </div>
+                  <div className="ac-flex-1">
+                    <span className="ac-text-sm ac-text-slate-300">{item.description}</span>
+                  </div>
+                </label>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Preview Data */}
       {component.preview_data && Object.keys(component.preview_data).length > 0 && (
-        <div className="ac-px-5 ac-py-3 ac-border-b ac-border-white/5">
+        <div className="ac-card-section ac-px-5 ac-py-3 ac-border-b ac-border-white/5">
           <dl className="ac-space-y-2">
             {Object.entries(component.preview_data).map(([key, value]) => (
-              <div key={key} className="ac-flex ac-items-start ac-gap-3">
+              <div key={key} className="ac-preview-row ac-flex ac-items-start ac-gap-3">
                 <dt className="ac-text-[11px] ac-uppercase ac-tracking-wider ac-text-slate-500 ac-font-medium ac-min-w-[100px] ac-pt-0.5">
                   {key}
                 </dt>
@@ -154,16 +224,16 @@ function ConfirmationCard({
       )}
 
       {/* Actions */}
-      <div className="ac-px-5 ac-py-3">
+      <div className="ac-card-section ac-px-5 ac-py-3">
         {isResolved ? (
           <p className="ac-text-xs ac-text-slate-500 ac-italic">
             Action completed · {component.status}
           </p>
         ) : (
-          <div className="ac-flex ac-items-center ac-gap-2">
+          <div className="ac-card-actions ac-flex ac-items-center ac-gap-2">
             <button
               type="button"
-              onClick={() => onSubmit(component.actions.confirm.action_id)}
+              onClick={() => onSubmit(component.actions.confirm.action_id, selectedIds)}
               className={[
                 'ac-px-4 ac-py-2 ac-rounded-lg ac-text-sm ac-font-medium ac-transition-all ac-duration-200',
                 'ac-bg-emerald-600 ac-text-white hover:ac-bg-emerald-700 ac-shadow-sm hover:ac-shadow-md',
@@ -174,7 +244,7 @@ function ConfirmationCard({
             </button>
             <button
               type="button"
-              onClick={() => onSubmit(component.actions.cancel.action_id)}
+              onClick={() => onSubmit(component.actions.cancel.action_id, selectedIds)}
               className={[
                 'ac-px-4 ac-py-2 ac-rounded-lg ac-text-sm ac-font-medium ac-transition-all ac-duration-200',
                 'ac-bg-white/10 ac-text-slate-300 hover:ac-bg-white/15 ac-border ac-border-white/10',
@@ -200,6 +270,9 @@ export function InteractiveWidget({ component, onSubmit }: InteractiveWidgetProp
       return <ButtonGroup component={component} onSubmit={onSubmit} />;
     case 'confirmation_card':
       return <ConfirmationCard component={component} onSubmit={onSubmit} />;
+    case 'toast':
+      // Toasts are handled globally in AgentChat.tsx
+      return null;
     default: {
       // Exhaustive check — if new types are added, TypeScript will flag this
       const _exhaustive: never = component;

@@ -1,0 +1,33 @@
+# Environment files (never commit real secrets)
+.env
+.env.local
+.env.*.local
+**/.env
+**/.env.local
+**/.env.*.local
+!**/.env.example
+
+# Dependencies & virtual environments
+node_modules/
+**/node_modules/
+.venv/
+venv/
+**/.venv/
+**/venv/
+
+# Build outputs & caches
+dist/
+**/dist/
+__pycache__/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+**/.pytest_cache/
+
+# OS & editor metadata
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
